@@ -5,7 +5,13 @@ from datetime import datetime
 from flask import Flask, abort, jsonify, request
 from pymongo import MongoClient
 
+import ml_scorer
+import paper
 import simulator
+import strategies
+import walkforward
+from metrics import ResearchError
+from paper import PaperError
 from ticker import DB_NAME, MONGO_URI
 
 SYMBOL_RE = re.compile(r"^[A-Z0-9-]+\.L$")
@@ -15,6 +21,7 @@ PROJECTION = {"_id": 0, "date": 1, **{f: 1 for f in BAR_FIELDS}}
 PARAM_LIMITS = {"sma_days": (2, 250), "dip_pct": (0, 50), "target_pct": (0, 100), "stop_pct": (0, 100),
                 "trade_size": (1, 10_000_000)}
 MAX_BALANCE = 10_000_000
+BOOK_STRATEGIES = (*strategies.STRATEGY_NAMES, "ml")
 
 
 def to_bar(doc):
@@ -97,6 +104,162 @@ def create_app(db):
             query["date"] = {"$gte": start}
         # Served by the (symbol, date) unique index
         return [to_bar(d) for d in db.prices.find(query, PROJECTION).sort("date", 1)]
+
+    def universe(body):
+        symbols = body.get("symbols")
+        if not symbols:
+            symbols = [doc["symbol"] for doc in paper.index_meta(db)]
+        if not isinstance(symbols, list) or not symbols:
+            abort(400, "symbols must be a non-empty list, or omit them to use the current index")
+        for symbol in symbols:
+            if not isinstance(symbol, str) or not SYMBOL_RE.match(symbol):
+                abort(400, f"Invalid symbol {symbol}")
+        return symbols
+
+    def portfolio_balance(body):
+        balance = body.get("balance", body.get("capital", 10000))
+        if not isinstance(balance, (int, float)) or isinstance(balance, bool) or not 0 < balance <= MAX_BALANCE:
+            abort(400, f"balance must be between 0 and {MAX_BALANCE}")
+        return float(balance)
+
+    def run_research(body, walker):
+        try:
+            return walker()
+        except (ResearchError, PaperError) as exc:
+            abort(400, str(exc))
+
+    @app.post("/api/backtest")
+    def backtest():
+        body = request.get_json(silent=True) or {}
+        strategy = body.get("strategy", "momentum")
+        if strategy not in strategies.STRATEGY_NAMES:
+            abort(400, "strategy must be one of " + ", ".join(strategies.STRATEGY_NAMES))
+        symbols = universe(body)
+        balance = portfolio_balance(body)
+        params = body.get("params") or {}
+        if not isinstance(params, dict):
+            abort(400, "params must be an object")
+        start = body.get("start")
+        if start:
+            parse_start(start)
+        bars = paper.load_bars(db, symbols)
+
+        def go():
+            return strategies.run(strategy, bars, balance, params, trade_start=start)
+
+        return jsonify(run_research(body, go))
+
+    @app.post("/api/walkforward")
+    def walk_forward_route():
+        body = request.get_json(silent=True) or {}
+        strategy = body.get("strategy", "momentum")
+        if strategy not in strategies.STRATEGY_NAMES:
+            abort(400, "strategy must be one of " + ", ".join(strategies.STRATEGY_NAMES))
+        symbols = universe(body)
+        balance = portfolio_balance(body)
+        params = body.get("params") or {}
+        grid = body.get("param_grid")
+        if not isinstance(params, dict) or (grid is not None and not isinstance(grid, dict)):
+            abort(400, "params and param_grid must be objects")
+        mode = body.get("mode", "expanding")
+        train = body.get("train", 252)
+        validation = body.get("validation", 63)
+        test = body.get("test", 63)
+        for name, value in (("train", train), ("validation", validation), ("test", test)):
+            if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 1:
+                abort(400, f"{name} must be a positive number of bars")
+        bars = paper.load_bars(db, symbols)
+
+        def go():
+            return walkforward.run(
+                strategy, bars, balance, params,
+                train=int(train), validation=int(validation), test=int(test),
+                mode=mode, param_grid=grid,
+            )
+
+        return jsonify(run_research(body, go))
+
+    @app.post("/api/ml/backtest")
+    def ml_backtest():
+        body = request.get_json(silent=True) or {}
+        symbols = universe(body)
+        balance = portfolio_balance(body)
+        params = body.get("params") or {}
+        if not isinstance(params, dict):
+            abort(400, "params must be an object")
+        start = body.get("start")
+        if start:
+            parse_start(start)
+        bars = paper.load_bars(db, symbols)
+
+        def go():
+            return ml_scorer.backtest(bars, balance, params, trade_start=start)
+
+        return jsonify(run_research(body, go))
+
+    @app.get("/api/signals")
+    def get_signals():
+        strategy = request.args.get("strategy", "momentum")
+        if strategy not in BOOK_STRATEGIES:
+            abort(400, "strategy must be one of " + ", ".join(BOOK_STRATEGIES))
+        try:
+            return jsonify(paper.compute_signals(db, strategy))
+        except PaperError as exc:
+            abort(400, str(exc))
+
+    @app.post("/api/signals/refresh")
+    def refresh_signals():
+        body = request.get_json(silent=True) or {}
+        strategy = body.get("strategy", "momentum")
+        if strategy not in BOOK_STRATEGIES:
+            abort(400, "strategy must be one of " + ", ".join(BOOK_STRATEGIES))
+        params = body.get("params") or {}
+        if not isinstance(params, dict):
+            abort(400, "params must be an object")
+        try:
+            return jsonify(paper.refresh(db, strategy, params, apply=bool(body.get("apply"))))
+        except PaperError as exc:
+            abort(400, str(exc))
+
+    @app.get("/api/paper")
+    def get_paper():
+        return jsonify(paper.view(db))
+
+    @app.post("/api/paper/reset")
+    def reset_paper():
+        body = request.get_json(silent=True) or {}
+        capital = body.get("capital", 10000)
+        strategy = body.get("strategy", "momentum")
+        plan = body.get("plan", "fixed")
+        stamp = body.get("stamp_duty", True)
+        try:
+            paper.reset(db, capital, strategy, plan, stamp)
+        except PaperError as exc:
+            abort(400, str(exc))
+        return jsonify(paper.view(db))
+
+    @app.post("/api/paper/trade")
+    def paper_trade():
+        body = request.get_json(silent=True) or {}
+        symbol = body.get("symbol", "")
+        if not isinstance(symbol, str) or not SYMBOL_RE.match(symbol):
+            abort(400, "Invalid symbol")
+        try:
+            paper.trade(db, symbol, body.get("side", ""), body.get("shares"))
+        except PaperError as exc:
+            abort(400, str(exc))
+        return jsonify(paper.view(db))
+
+    @app.post("/api/paper/apply")
+    def apply_paper():
+        body = request.get_json(silent=True) or {}
+        port = paper.get_portfolio(db)
+        strategy = body.get("strategy") or (port or {}).get("strategy") or "momentum"
+        params = body.get("params") or {}
+        try:
+            return jsonify(paper.refresh(db, strategy, params, apply=True))
+        except PaperError as exc:
+            abort(400, str(exc))
 
     return app
 
