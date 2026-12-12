@@ -20,6 +20,7 @@
     }
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   /* Native controls (checkboxes, search box) follow the theme */
   :root { color-scheme: light dark; accent-color: var(--accent); }
   :root[data-theme="light"] { color-scheme: light; }
@@ -101,7 +102,7 @@
   table.results th { color: var(--muted); font-weight: 500; font-size: 12px; }
   table.results th:first-child, table.results td:first-child { text-align: left; }
   table.results tr.grand td { font-weight: 650; }
-  .view-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: -4px; }
+  .view-tabs { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--border); margin-bottom: -4px; }
   .view-tabs [role="tab"] {
     border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; color: var(--muted);
     padding: 8px 14px; font: inherit; font-size: 15px; font-weight: 650; cursor: pointer;
@@ -180,6 +181,16 @@
   .dialog-body table.results tr.open-row td { font-style: italic; }
   .dialog-body table.results tfoot td { font-weight: 650; border-top: 1px solid var(--border); }
   .dialog-foot { display: flex; gap: 8px; justify-content: space-between; align-items: center; flex-wrap: wrap; padding: 10px 18px 14px; border-top: 1px solid var(--grid); color: var(--muted); font-size: 12px; }
+  .metrics { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 8px; padding: 12px 14px; }
+  .metric { background: var(--bg); border-radius: 8px; padding: 8px 10px; }
+  .metric span { display: block; color: var(--muted); font-size: 11px; }
+  .metric b { font-size: 15px; font-variant-numeric: tabular-nums; }
+  .equity-chart { height: 240px; }
+  .badge { font-size: 11px; font-weight: 700; letter-spacing: 0.03em; }
+  .badge.buy { color: var(--up); }
+  .badge.exit { color: var(--down); }
+  .badge.hold { color: var(--accent); }
+  .badge.flat { color: var(--muted); font-weight: 500; }
   .empty { margin: auto; text-align: center; color: var(--muted); padding: 60px 20px; }
   .empty strong { display: block; color: var(--text); font-size: 16px; margin-bottom: 4px; }
   @media (max-width: 760px) {
@@ -220,7 +231,10 @@
   <main>
     <div class="view-tabs" role="tablist" aria-label="View">
       <button type="button" role="tab" id="view-tab-charts" aria-controls="view-charts" data-view="charts">Stock graphs</button>
-      <button type="button" role="tab" id="view-tab-sim" aria-controls="view-sim" data-view="sim">Trading simulator</button>
+      <button type="button" role="tab" id="view-tab-sim" aria-controls="view-sim" data-view="sim">Simulator</button>
+      <button type="button" role="tab" id="view-tab-walk" aria-controls="view-walk" data-view="walk">Walk-forward</button>
+      <button type="button" role="tab" id="view-tab-ml" aria-controls="view-ml" data-view="ml">ML scorer</button>
+      <button type="button" role="tab" id="view-tab-signals" aria-controls="view-signals" data-view="signals">Signals</button>
     </div>
     <div id="view-charts" role="tabpanel" aria-labelledby="view-tab-charts">
       <div id="charts"></div>
@@ -232,12 +246,22 @@
         <span class="sym">backtest on daily closing prices over the selected date range</span>
       </div>
       <form id="sim-form" class="sim-form">
-        <label>Default starting balance (£)<input id="sim-balance" type="number" min="1" step="any" value="1000" required></label>
-        <label>Moving average (days)<input id="sim-sma" type="number" min="2" max="250" step="1" value="20" required></label>
-        <label>Buy when below average by (%)<input id="sim-dip" type="number" min="0" max="50" step="0.1" value="3" required></label>
-        <label>Profit target after all fees (%)<input id="sim-target" type="number" min="0" max="100" step="0.1" value="2" required></label>
-        <label>Stop loss (%, 0 = off)<input id="sim-stop" type="number" min="0" max="100" step="0.1" value="8" required></label>
-        <label>Max per trade (£, blank = all cash)<input id="sim-size" type="number" min="1" step="any" placeholder="All cash"></label>
+        <label>Strategy
+          <select id="sim-strategy">
+            <option value="dip">Dip buyer</option>
+            <option value="momentum">Cross-sectional momentum</option>
+            <option value="rsi_pullback">Uptrend RSI / Bollinger</option>
+            <option value="atr_trend">ATR trailing stop</option>
+          </select>
+        </label>
+        <label>Starting balance (£)<input id="sim-balance" type="number" min="1" step="any" value="10000" required></label>
+        <label class="book-only" hidden>Names to hold<input id="sim-topk" type="number" min="1" max="100" step="1" value="10"></label>
+        <label class="book-only" id="sim-rebalance-label" hidden>Rebalance (trading days)<input id="sim-rebalance" type="number" min="5" max="252" step="1" value="21"></label>
+        <label class="dip-only">Moving average (days)<input id="sim-sma" type="number" min="2" max="250" step="1" value="20" required></label>
+        <label class="dip-only">Buy when below average by (%)<input id="sim-dip" type="number" min="0" max="50" step="0.1" value="3" required></label>
+        <label class="dip-only">Profit target after all fees (%)<input id="sim-target" type="number" min="0" max="100" step="0.1" value="2" required></label>
+        <label class="dip-only">Stop loss (%, 0 = off)<input id="sim-stop" type="number" min="0" max="100" step="0.1" value="8" required></label>
+        <label class="dip-only">Max per trade (£, blank = all cash)<input id="sim-size" type="number" min="1" step="any" placeholder="All cash"></label>
         <label>Commission
           <select id="sim-plan">
             <option value="fixed">IBKR Fixed: 0.05%, min £3</option>
@@ -246,19 +270,113 @@
         </label>
         <label class="check"><input id="sim-duty" type="checkbox" checked>0.5% stamp duty on buys</label>
       </form>
-      <div class="balances-head">
+      <div class="balances-head dip-only">
         <h2>Starting balances</h2>
-        <span>one per selected stock; changing the default updates any you haven't edited</span>
+        <span>one per selected stock; changing the portfolio balance updates any you haven't edited</span>
       </div>
-      <div id="sim-balances" class="balances"></div>
+      <div id="sim-balances" class="balances dip-only"></div>
       <div class="sim-actions">
         <button class="btn primary" id="sim-run" type="submit" form="sim-form">Run simulation</button>
         <button class="btn" id="sim-clear" type="button">Clear results</button>
         <span id="sim-error" class="sim-error" role="alert"></span>
       </div>
-      <p class="sim-note">Each day the simulator compares a stock's closing price with its moving average. It buys when the price dips below the average by the set amount, then sells once the sale would beat the full cost of the purchase (price, commission and stamp duty, plus the sell commission) by the profit target, or when the stop loss is hit. Buy and sell markers and each stock's trades appear on its chart in the Stock graphs tab. This is a simulation on past prices only.</p>
+      <p class="sim-note" id="sim-blurb">Each day the simulator compares a stock's closing price with its moving average. It buys when the price dips below the average by the set amount, then sells once the sale would beat the full cost of the purchase (price, commission and stamp duty, plus the sell commission) by the profit target, or when the stop loss is hit. Buy and sell markers and each stock's trades appear on its chart in the Stock graphs tab. This is a simulation on past prices only.</p>
       <div id="sim-summary"></div>
     </section>
+    </div>
+    <div id="view-walk" role="tabpanel" aria-labelledby="view-tab-walk" hidden>
+      <section class="card">
+        <div class="card-head">
+          <span class="title">Walk-forward</span>
+          <span class="sym">parameters are chosen on the validation window and scored only on the following test window</span>
+        </div>
+        <form id="walk-form" class="sim-form">
+          <label>Strategy
+            <select id="walk-strategy">
+              <option value="momentum">Cross-sectional momentum</option>
+              <option value="rsi_pullback">Uptrend RSI / Bollinger</option>
+              <option value="atr_trend">ATR trailing stop</option>
+              <option value="dip">Dip buyer</option>
+            </select>
+          </label>
+          <label>Window
+            <select id="walk-mode">
+              <option value="expanding">Expanding train</option>
+              <option value="rolling">Rolling train</option>
+            </select>
+          </label>
+          <label>Train (trading days)<input id="walk-train" type="number" min="20" step="1" value="252" required></label>
+          <label>Validation<input id="walk-val" type="number" min="10" step="1" value="63" required></label>
+          <label>Test<input id="walk-test" type="number" min="10" step="1" value="63" required></label>
+          <label>Starting balance (£)<input id="walk-balance" type="number" min="1" step="any" value="10000" required></label>
+        </form>
+        <div class="sim-actions">
+          <button class="btn primary" id="walk-run" type="submit" form="walk-form">Run walk-forward</button>
+          <span id="walk-error" class="sim-error" role="alert"></span>
+        </div>
+        <p class="sim-note">Each fold picks the parameter with the better validation Sharpe (then return, then fewer trades) and applies it once to the next test block. The reported curve stitches those test blocks only. Fills use the same IBKR commission and 0.5% stamp duty as the simulator.</p>
+        <div id="walk-out"></div>
+      </section>
+    </div>
+    <div id="view-ml" role="tabpanel" aria-labelledby="view-tab-ml" hidden>
+      <section class="card">
+        <div class="card-head">
+          <span class="title">ML scorer</span>
+          <span class="sym">probability of beating the cross-sectional median, trained without lookahead</span>
+        </div>
+        <form id="ml-form" class="sim-form">
+          <label>Horizon (trading days)
+            <select id="ml-horizon">
+              <option value="20">20</option>
+              <option value="60">60</option>
+            </select>
+          </label>
+          <label>Names to hold<input id="ml-topk" type="number" min="1" max="100" step="1" value="10" required></label>
+          <label>Train (trading days)<input id="ml-train" type="number" min="40" step="1" value="252" required></label>
+          <label>Test (trading days)<input id="ml-test" type="number" min="10" step="1" value="63" required></label>
+          <label>Starting balance (£)<input id="ml-balance" type="number" min="1" step="any" value="10000" required></label>
+        </form>
+        <div class="sim-actions">
+          <button class="btn primary" id="ml-run" type="submit" form="ml-form">Run ML backtest</button>
+          <span id="ml-error" class="sim-error" role="alert"></span>
+        </div>
+        <p class="sim-note">A histogram gradient booster is refit on each test block. A training row is kept only when its forward label ends at least one horizon before the test, so the fit never sees the period it is scored on. The book rebalances into the highest probabilities and pays stamp duty on every buy.</p>
+        <div id="ml-out"></div>
+      </section>
+    </div>
+    <div id="view-signals" role="tabpanel" aria-labelledby="view-tab-signals" hidden>
+      <section class="card">
+        <div class="card-head">
+          <span class="title">Signals and paper portfolio</span>
+          <span class="sym">post-close ranks, then a paper book with stamp duty and IBKR commission</span>
+        </div>
+        <form id="sig-form" class="sim-form">
+          <label>Strategy
+            <select id="sig-strategy">
+              <option value="momentum">Cross-sectional momentum</option>
+              <option value="rsi_pullback">Uptrend RSI / Bollinger</option>
+              <option value="atr_trend">ATR trailing stop</option>
+              <option value="ml">ML scorer</option>
+              <option value="dip">Dip buyer</option>
+            </select>
+          </label>
+          <label>Starting capital (£)<input id="sig-capital" type="number" min="1" step="any" value="10000" required></label>
+          <label>Manual order
+            <select id="sig-symbol"></select>
+          </label>
+          <label>Shares<input id="sig-shares" type="number" min="1" step="1" value="1"></label>
+        </form>
+        <div class="sim-actions">
+          <button class="btn primary" id="sig-refresh" type="button">Refresh signals</button>
+          <button class="btn" id="sig-apply" type="button">Apply to paper book</button>
+          <button class="btn" id="sig-reset" type="button">Reset capital</button>
+          <button class="btn" id="sig-buy" type="button">Buy</button>
+          <button class="btn" id="sig-sell" type="button">Sell</button>
+          <span id="sig-error" class="sim-error" role="alert"></span>
+        </div>
+        <p class="sim-note">Refresh reads the latest stored close, writes BUY / HOLD / EXIT and marks the book to market. It does not trade. Apply sends those orders: buys pay 0.5% stamp duty and commission, sells pay commission only. Run it after the 16:30 London close, once <code>ticker.py</code> has loaded the session. The CLI is <code>python signals.py</code>, with <code>--apply</code> to execute.</p>
+        <div id="sig-out"></div>
+      </section>
     </div>
   </main>
 </div>
@@ -271,14 +389,18 @@
 
 <script>
 const RANGES = { "1m": 1, "3m": 3, "6m": 6, "1y": 12, "5y": 60, "max": null };  // months
+const VIEWS = ["charts", "sim", "walk", "ml", "signals"];
 const params = new URLSearchParams(location.search);
 const state = {
   stocks: [],
   selected: (params.get("symbols") || "HSBA.L").split(",").filter(Boolean),
   range: RANGES.hasOwnProperty(params.get("range")) ? params.get("range") : "1y",
-  view: params.get("view") === "sim" ? "sim" : "charts",
+  view: VIEWS.includes(params.get("view")) ? params.get("view") : "charts",
   balances: {},  // symbol -> starting balance the user typed for it
   sim: null,     // last /api/simulate response for the current range
+  research: null,  // last portfolio backtest (/api/backtest)
+  signals: null,
+  paper: null,
   simTab: "Profit",
   simSort: { key: "stock", dir: 1 },  // dir 1 = ascending, -1 = descending
 };
@@ -506,8 +628,82 @@ function readParams() {
   };
 }
 
+async function postJson(url, body) {
+  const res = await fetch(url, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error((await res.text()).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() || `HTTP ${res.status}`);
+  return res.json();
+}
+
+function selectedUniverse(balanceId) {
+  const body = { balance: Number($(balanceId).value), start: startDate(state.range) };
+  if (state.selected.length) body.symbols = [...state.selected];
+  return body;
+}
+
+function metricTiles(stats) {
+  const bh = stats.buy_and_hold;
+  const items = [
+    ["Total return", pct(stats.return_pct), signClass(stats.return_pct)],
+    ["CAGR", pct(stats.cagr_pct), signClass(stats.cagr_pct)],
+    ["Sharpe", Number(stats.sharpe).toFixed(2), ""],
+    ["Max drawdown", Number(stats.max_drawdown_pct).toFixed(2) + "%", stats.max_drawdown_pct > 0 ? "neg" : ""],
+    ["Win rate", Number(stats.win_rate_pct).toFixed(1) + "%", ""],
+    ["Trades", String(stats.trade_count), ""],
+    ["Commission", money(stats.commission), ""],
+    ["Stamp duty", money(stats.stamp_duty), ""],
+    ["Buy & hold", bh ? pct(bh.return_pct) : "n/a", bh ? signClass(bh.return_pct) : ""],
+  ];
+  return el("div", { class: "metrics" }, ...items.map(([label, value, cls]) =>
+    el("div", { class: "metric" }, el("span", {}, label), el("b", { class: cls }, value))));
+}
+
+function bookParams() {
+  const strategy = $("#sim-strategy").value;
+  const params = { plan: $("#sim-plan").value, stamp_duty: $("#sim-duty").checked, top_k: Number($("#sim-topk").value), max_positions: Number($("#sim-topk").value) };
+  if (strategy === "momentum") params.rebalance_days = Number($("#sim-rebalance").value);
+  return params;
+}
+
+const BLURBS = {
+  dip: "Each day the simulator compares a stock's closing price with its moving average. It buys when the price dips below the average by the set amount, then sells once the sale would beat the full cost of the purchase (price, commission and stamp duty, plus the sell commission) by the profit target, or when the stop loss is hit. Buy and sell markers appear on the Stock graphs tab.",
+  momentum: "Once a month the book rotates into the strongest names by 6-month and 12-1 month return, equal weight, and steps to cash when an equal-weight FTSE basket is below its 200-day average. Between rebalances it holds, so stamp duty is not paid every day.",
+  rsi_pullback: "Buys an oversold RSI or a close under the lower Bollinger band only while price is above its 200-day average, and only into a free slot. Exits wait out a minimum hold unless the uptrend breaks.",
+  atr_trend: "Buys a close through the prior 20-day high while price is above its 200-day average, and trails a stop at 3 ATRs. A slot is not resized every day, which keeps turnover low enough to survive 0.5% stamp duty.",
+};
+
+function syncStrategyFields() {
+  const strategy = $("#sim-strategy").value;
+  const dip = strategy === "dip";
+  document.querySelectorAll(".dip-only").forEach((node) => { node.hidden = !dip; });
+  document.querySelectorAll(".book-only").forEach((node) => { node.hidden = dip; });
+  $("#sim-rebalance-label").hidden = dip || strategy !== "momentum";
+  $("#sim-blurb").textContent = BLURBS[strategy];
+}
+
+async function runBook(strategy) {
+  $("#sim-error").textContent = "";
+  const button = $("#sim-run");
+  button.disabled = true;
+  button.textContent = "Running…";
+  try {
+    state.research = await postJson("/api/backtest", { ...selectedUniverse("#sim-balance"), strategy, params: bookParams() });
+    state.sim = null;
+  } catch (err) {
+    $("#sim-error").textContent = `Simulation failed: ${err.message}`;
+    return;
+  } finally {
+    button.disabled = false;
+    button.textContent = "Run simulation";
+  }
+  for (const [symbol, entry] of charts) applySim(symbol, entry);
+  renderSummary();
+}
+
 async function runSim(event) {
   event.preventDefault();
+  if ($("#sim-strategy").value !== "dip") return runBook($("#sim-strategy").value);
   $("#sim-error").textContent = "";
   const balances = {};
   for (const symbol of state.selected) {
@@ -526,6 +722,7 @@ async function runSim(event) {
     });
     if (!res.ok) throw new Error((await res.text()).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() || `HTTP ${res.status}`);
     state.sim = await res.json();
+    state.research = null;
   } catch (err) {
     $("#sim-error").textContent = `Simulation failed: ${err.message}`;
     return;
@@ -539,15 +736,17 @@ async function runSim(event) {
 
 function clearSim() {
   state.sim = null;
+  state.research = null;
   for (const [symbol, entry] of charts) applySim(symbol, entry);
   renderSummary();
 }
 
 function applySim(symbol, entry) {
   const result = state.sim?.results[symbol];
-  entry.candles?.setMarkers(result ? result.trades.map((t) => t.side === "buy"
+  const trades = result ? result.trades : (state.research?.trades || []).filter((t) => t.symbol === symbol);
+  entry.candles?.setMarkers(trades.map((t) => t.side === "buy"
     ? { time: t.time, position: "belowBar", color: css("--up"), shape: "arrowUp", text: "B" }
-    : { time: t.time, position: "aboveBar", color: css("--down"), shape: "arrowDown", text: t.reason === "stop" ? "Stop" : "S" }) : []);
+    : { time: t.time, position: "aboveBar", color: css("--down"), shape: "arrowDown", text: t.reason === "stop" || t.reason === "atr_stop" ? "Stop" : "S" }));
   if (!result) { entry.simSlot.replaceChildren(); return; }
 
   const stat = (label, value, cls = "") => el("span", {}, label + " ", el("b", { class: cls }, value));
@@ -709,8 +908,27 @@ function openTrades(symbol, returnFocus) {
   close.focus();
 }
 
+function renderBookSummary(box) {
+  const result = state.research;
+  if (!result) { box.replaceChildren(); return; }
+  const company = (symbol) => state.stocks.find((row) => row.symbol === symbol)?.company || symbol;
+  const rows = Object.entries(result.per_symbol || {}).map(([symbol, item]) => el("tr", {},
+    el("td", {}, company(symbol)),
+    el("td", { class: "sym" }, symbol),
+    el("td", { class: signClass(item.pnl) }, money(item.pnl)),
+    el("td", {}, String(item.trade_count)),
+    el("td", {}, money(item.commission + item.stamp_duty)),
+    el("td", { class: item.buy_and_hold ? signClass(item.buy_and_hold.return_pct) : "" }, item.buy_and_hold ? pct(item.buy_and_hold.return_pct) : "n/a")));
+  const head = el("tr", {}, ...["Stock", "Symbol", "Attributed P&L", "Trades", "Fees", "Buy & hold"].map((label) => el("th", {}, label)));
+  box.replaceChildren(
+    metricTiles(result),
+    el("div", { class: "table-wrap" }, el("table", { class: "results" }, el("thead", {}, head), el("tbody", {}, ...rows))),
+  );
+}
+
 function renderSummary() {
   const box = $("#sim-summary");
+  if (state.research) { renderBookSummary(box); return; }
   const results = state.sim ? state.selected.filter((s) => state.sim.results[s]).map((s) => ({ symbol: s, ...state.sim.results[s] })) : [];
   if (!results.length) { box.replaceChildren(); return; }
   const company = (s) => state.stocks.find((x) => x.symbol === s)?.company || s;
@@ -835,6 +1053,7 @@ function setView(view) {
   saveUrl();
   updateToTop();
   if (view === "sim") pinSummaryRows();
+  if (view === "signals") loadSignals();
   if (view !== "charts") return;
   for (const [symbol, entry] of charts) {
     if (!entry.pendingBars) continue;
@@ -869,6 +1088,250 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
   for (const [symbol, entry] of charts) applySim(symbol, entry);
 });
 
+function foldTable(folds) {
+  const head = el("tr", {}, ...["Test window", "Chosen", "Return", "Sharpe", "Max DD", "Trades", "Stamp duty"].map((label) => el("th", {}, label)));
+  const rows = folds.map((fold) => {
+    const chosen = Object.entries(fold.params || {}).map(([key, value]) => `${key}=${value}`).join(", ");
+    return el("tr", {},
+      el("td", {}, `${fold.test_start} → ${fold.test_end}`),
+      el("td", {}, chosen || "—"),
+      el("td", { class: signClass(fold.return_pct) }, pct(fold.return_pct)),
+      el("td", {}, Number(fold.sharpe).toFixed(2)),
+      el("td", {}, Number(fold.max_drawdown_pct).toFixed(2) + "%"),
+      el("td", {}, String(fold.trade_count)),
+      el("td", {}, money(fold.stamp_duty || 0)));
+  });
+  return el("div", { class: "table-wrap" }, el("table", { class: "results" }, el("thead", {}, head), el("tbody", {}, ...rows)));
+}
+
+async function runWalk(event) {
+  event.preventDefault();
+  $("#walk-error").textContent = "";
+  const button = $("#walk-run");
+  button.disabled = true;
+  button.textContent = "Running…";
+  try {
+    const result = await postJson("/api/walkforward", {
+      ...selectedUniverse("#walk-balance"),
+      strategy: $("#walk-strategy").value,
+      mode: $("#walk-mode").value,
+      train: Number($("#walk-train").value),
+      validation: Number($("#walk-val").value),
+      test: Number($("#walk-test").value),
+    });
+    $("#walk-out").replaceChildren(metricTiles(result), foldTable(result.folds || []));
+  } catch (err) {
+    $("#walk-error").textContent = `Walk-forward failed: ${err.message}`;
+  } finally {
+    button.disabled = false;
+    button.textContent = "Run walk-forward";
+  }
+}
+
+async function runMl(event) {
+  event.preventDefault();
+  $("#ml-error").textContent = "";
+  const button = $("#ml-run");
+  button.disabled = true;
+  button.textContent = "Running…";
+  try {
+    const result = await postJson("/api/ml/backtest", {
+      ...selectedUniverse("#ml-balance"),
+      params: {
+        horizon: Number($("#ml-horizon").value),
+        top_k: Number($("#ml-topk").value),
+        train_days: Number($("#ml-train").value),
+        test_days: Number($("#ml-test").value),
+        embargo: Number($("#ml-horizon").value),
+      },
+    });
+    const importance = (result.feature_importances || []).slice(0, 8).map((item) => el("tr", {},
+      el("td", {}, item.feature), el("td", {}, Number(item.importance).toFixed(4))));
+    const scores = (result.latest_scores || []).map((item) => el("tr", {},
+      el("td", {}, String(item.rank)), el("td", {}, item.symbol),
+      el("td", {}, (item.probability * 100).toFixed(1) + "%")));
+    $("#ml-out").replaceChildren(
+      metricTiles(result),
+      el("div", { class: "card-head" }, el("span", { class: "title" }, "Feature importance"), el("span", { class: "sym" }, "drop in accuracy when the column is shuffled")),
+      importance.length ? el("div", { class: "table-wrap" }, el("table", { class: "results" }, el("thead", {}, el("tr", {}, el("th", {}, "Feature"), el("th", {}, "Importance"))), el("tbody", {}, ...importance))) : el("p", { class: "sim-note" }, "Not enough history to fit a model in this range."),
+      el("div", { class: "card-head" }, el("span", { class: "title" }, "Latest out-of-sample scores")),
+      scores.length ? el("div", { class: "table-wrap" }, el("table", { class: "results" }, el("thead", {}, el("tr", {}, el("th", {}, "Rank"), el("th", {}, "Symbol"), el("th", {}, "P(outperform)"))), el("tbody", {}, ...scores))) : el("p", { class: "sim-note" }, "No scored names on the last test date."),
+    );
+  } catch (err) {
+    $("#ml-error").textContent = `ML backtest failed: ${err.message}`;
+  } finally {
+    button.disabled = false;
+    button.textContent = "Run ML backtest";
+  }
+}
+
+function dash(value) { return value == null || value === "" ? "—" : value; }
+function pctFrac(value) { return value == null ? "—" : pct(value * 100); }
+
+function signalTable(rows) {
+  const head = ["Symbol", "Signal", "Rank", "Score", "P(outperform)", "200d trend", "Mom 6m", "Mom 12-1", "RSI", "ATR stop", "Weight"];
+  const body = (rows || []).map((row) => el("tr", {},
+    el("td", {}, row.company || row.symbol),
+    el("td", {}, el("span", { class: `badge ${row.signal.toLowerCase()}` }, row.signal)),
+    el("td", {}, String(row.rank)),
+    el("td", {}, dash(row.score)),
+    el("td", {}, row.outperformance_probability == null ? "—" : (row.outperformance_probability * 100).toFixed(1) + "%"),
+    el("td", {}, row.above_sma200 == null ? "—" : row.above_sma200 ? "Up" : "Down"),
+    el("td", {}, pctFrac(row.momentum_6m)),
+    el("td", {}, pctFrac(row.momentum_12_1)),
+    el("td", {}, dash(row.rsi)),
+    el("td", {}, row.atr_stop == null ? "—" : fmt(row.atr_stop) + "p"),
+    el("td", {}, row.allocation ? (row.allocation * 100).toFixed(1) + "%" : "—")));
+  return el("div", { class: "table-wrap" }, el("table", { class: "results" },
+    el("thead", {}, el("tr", {}, ...head.map((label) => el("th", {}, label)))),
+    el("tbody", {}, ...body)));
+}
+
+let equityChart = null;
+function mountEquity(holder, snapshots) {
+  if (equityChart) { equityChart.remove(); equityChart = null; }
+  if (!holder || !snapshots || snapshots.length < 2 || !window.LightweightCharts) return;
+  try {
+    equityChart = LightweightCharts.createChart(holder, { ...chartOptions(), autoSize: true });
+    const line = equityChart.addLineSeries({ color: css("--accent"), lineWidth: 2 });
+    line.setData(snapshots.map((point) => ({ time: point.date, value: point.equity })));
+    const bench = snapshots.filter((point) => point.benchmark != null);
+    if (bench.length > 1) {
+      const other = equityChart.addLineSeries({ color: css("--muted"), lineWidth: 2 });
+      other.setData(bench.map((point) => ({ time: point.date, value: point.benchmark })));
+    }
+    equityChart.timeScale().fitContent();
+  } catch (err) {
+    holder.replaceChildren();
+  }
+}
+
+function renderSignals() {
+  const box = $("#sig-out");
+  const doc = state.signals;
+  const book = state.paper;
+  const parts = [];
+  if (doc) {
+    parts.push(el("p", { class: "sim-note" },
+      `${doc.strategy || ""} as of ${doc.as_of || "—"}. Trend filter: ${doc.trend_filter || "—"}. ${doc.rebalance_due ? "A rebalance is due." : "Holding the current book."}`));
+    parts.push(signalTable(doc.signals));
+  }
+  if (!book || !book.portfolio) {
+    parts.push(el("p", { class: "sim-note" }, "Set a starting capital to open the paper book. Refresh alone does not trade."));
+    box.replaceChildren(...parts);
+    return;
+  }
+  const port = book.portfolio;
+  parts.push(el("div", { class: "metrics" },
+    el("div", { class: "metric" }, el("span", {}, "Equity"), el("b", {}, money(book.equity))),
+    el("div", { class: "metric" }, el("span", {}, "Cash"), el("b", {}, money(port.cash))),
+    el("div", { class: "metric" }, el("span", {}, "Start"), el("b", {}, money(port.starting_capital))),
+    el("div", { class: "metric" }, el("span", {}, "FTSE buy & hold"), el("b", { class: book.benchmark ? signClass(book.benchmark.return_pct) : "" }, book.benchmark ? pct(book.benchmark.return_pct) : "n/a"))));
+  const snapshots = book.snapshots || [];
+  if (snapshots.length >= 2) parts.push(el("div", { class: "equity-chart", id: "equity-chart" }));
+  const positions = book.positions || [];
+  if (positions.length) {
+    const rows = positions.map((pos) => el("tr", {},
+      el("td", {}, pos.symbol), el("td", {}, String(pos.shares)),
+      el("td", {}, fmt(pos.avg_price) + "p"), el("td", {}, pos.last == null ? "—" : fmt(pos.last) + "p"),
+      el("td", {}, money(pos.cost)),
+      el("td", {}, pos.market_value == null ? "—" : money(pos.market_value)),
+      el("td", { class: signClass(pos.unrealised_pnl || 0) }, pos.unrealised_pnl == null ? "—" : money(pos.unrealised_pnl)),
+      el("td", {}, pos.stop == null ? "—" : fmt(pos.stop) + "p")));
+    parts.push(el("div", { class: "card-head" }, el("span", { class: "title" }, "Open positions")));
+    parts.push(el("div", { class: "table-wrap" }, el("table", { class: "results" },
+      el("thead", {}, el("tr", {}, ...["Symbol", "Shares", "Avg price", "Last", "Cost", "Value", "Unrealised", "ATR stop"].map((label) => el("th", {}, label)))),
+      el("tbody", {}, ...rows))));
+  }
+  const trades = book.trades || [];
+  if (trades.length) {
+    const rows = trades.slice(-30).reverse().map((trade) => el("tr", {},
+      el("td", {}, trade.time), el("td", {}, trade.symbol),
+      el("td", { class: trade.side === "buy" ? "pos" : "neg" }, trade.side),
+      el("td", {}, String(trade.shares)), el("td", {}, fmt(trade.price) + "p"),
+      el("td", {}, money(trade.commission)), el("td", {}, trade.stamp_duty ? money(trade.stamp_duty) : "—"),
+      el("td", { class: trade.pnl == null ? "" : signClass(trade.pnl) }, trade.pnl == null ? "—" : money(trade.pnl))));
+    parts.push(el("div", { class: "card-head" }, el("span", { class: "title" }, "Trades")));
+    parts.push(el("div", { class: "table-wrap" }, el("table", { class: "results" },
+      el("thead", {}, el("tr", {}, ...["Date", "Symbol", "Side", "Shares", "Price", "Commission", "Stamp duty", "P&L"].map((label) => el("th", {}, label)))),
+      el("tbody", {}, ...rows))));
+  }
+  box.replaceChildren(...parts);
+  mountEquity(box.querySelector("#equity-chart"), book.snapshots || []);
+}
+
+function fillTradeSymbols() {
+  const select = $("#sig-symbol");
+  if (!select) return;
+  const current = select.value;
+  select.replaceChildren(...state.stocks.map((stock) => el("option", { value: stock.symbol }, `${stock.company} (${stock.symbol})`)));
+  if ([...select.options].some((option) => option.value === current)) select.value = current;
+}
+
+async function loadSignals() {
+  const strategy = $("#sig-strategy").value;
+  $("#sig-error").textContent = "";
+  try {
+    const [signalsRes, paperRes] = await Promise.all([
+      fetch(`/api/signals?strategy=${encodeURIComponent(strategy)}`),
+      fetch("/api/paper"),
+    ]);
+    if (!signalsRes.ok || !paperRes.ok) throw new Error(`HTTP ${signalsRes.status || paperRes.status}`);
+    state.signals = await signalsRes.json();
+    state.paper = await paperRes.json();
+    renderSignals();
+  } catch (err) {
+    $("#sig-error").textContent = `Couldn't load signals: ${err.message}`;
+  }
+}
+
+async function refreshSignals(apply) {
+  $("#sig-error").textContent = "";
+  try {
+    state.paper = await postJson("/api/signals/refresh", { strategy: $("#sig-strategy").value, apply });
+    state.signals = state.paper.signals;
+    renderSignals();
+  } catch (err) {
+    $("#sig-error").textContent = err.message;
+  }
+}
+
+async function manualTrade(side) {
+  $("#sig-error").textContent = "";
+  try {
+    state.paper = await postJson("/api/paper/trade", {
+      symbol: $("#sig-symbol").value, side, shares: Number($("#sig-shares").value),
+    });
+    renderSignals();
+  } catch (err) {
+    $("#sig-error").textContent = err.message;
+  }
+}
+
+$("#walk-form").addEventListener("submit", runWalk);
+$("#ml-form").addEventListener("submit", runMl);
+$("#sim-strategy").addEventListener("change", () => { syncStrategyFields(); clearSim(); });
+$("#sig-strategy").addEventListener("change", () => { if (state.view === "signals") loadSignals(); });
+$("#sig-refresh").addEventListener("click", () => refreshSignals(false));
+$("#sig-apply").addEventListener("click", () => refreshSignals(true));
+$("#sig-reset").addEventListener("click", async () => {
+  $("#sig-error").textContent = "";
+  try {
+    state.paper = await postJson("/api/paper/reset", {
+      capital: Number($("#sig-capital").value), strategy: $("#sig-strategy").value,
+      plan: $("#sim-plan").value, stamp_duty: $("#sim-duty").checked,
+    });
+    state.signals = null;
+    renderSignals();
+    loadSignals();
+  } catch (err) {
+    $("#sig-error").textContent = err.message;
+  }
+});
+$("#sig-buy").addEventListener("click", () => manualTrade("buy"));
+$("#sig-sell").addEventListener("click", () => manualTrade("sell"));
+syncStrategyFields();
+
 (async () => {
   try {
     const res = await fetch("/api/stocks");
@@ -880,6 +1343,7 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
   }
   renderList();
   renderBalances();
+  fillTradeSymbols();
   setView(state.view);
   setRange(state.range);
 })();

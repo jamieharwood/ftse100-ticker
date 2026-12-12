@@ -33,6 +33,8 @@ Downloads daily price history for the current FTSE 100 constituents from Yahoo F
 - Prints current (≈15 minute delayed) prices with `--quote`.
 - Web UI with interactive candlestick charts for any selection of stocks.
 - Trading simulator that backtests a commission-aware strategy on the stored prices, with UK commission and stamp duty.
+- Lower-turnover books (cross-sectional momentum, uptrend RSI/Bollinger pullback, ATR trailing stop) with the same fees, plus a strict walk-forward test and a purged walk-forward ML scorer.
+- A Signals tab and a MongoDB paper portfolio that can be refreshed after the London close.
 - Timestamped logging and a non-zero exit code on failure, suitable for cron.
 
 ## How the loader works
@@ -48,7 +50,7 @@ The constituent list is refreshed on every successful scrape. Companies leaving 
 - Python 3 (developed on 3.12)
 - A reachable MongoDB instance (developed against MongoDB 8)
 - Internet access to Wikipedia and Yahoo Finance
-- Packages pinned in `requirements.txt`: `yfinance`, `pymongo`, `pandas`, `lxml`, `requests`, `flask` (web UI), and `pytest` for tests
+- Packages pinned in `requirements.txt`: `yfinance`, `pymongo`, `pandas`, `lxml`, `requests`, `flask` (web UI), `scikit-learn` (the ML scorer), and `pytest` for tests
 
 ## Installation
 
@@ -126,8 +128,8 @@ Run `.venv/bin/python ticker.py --help` for all options.
 - Each chart shows candles, volume, the latest close and its change from the previous day. Hover to see a day's open, high, low, close and volume.
 - Scrolling or zooming one chart moves all the others to the same dates.
 - A **back to top** button appears in the bottom-right corner of the Stock graphs tab once you scroll down.
-- The main area has two tabs: **Stock graphs** and **Trading simulator**. The left arrow and right arrow keys also switch between them.
-- The selection, range and open tab are kept in the URL, so you can bookmark a view, e.g. `/?symbols=HSBA.L,BT-A.L&range=6m&view=sim`.
+- The main area has five tabs: **Stock graphs**, **Simulator**, **Walk-forward**, **ML scorer** and **Signals**. The left arrow and right arrow keys also switch between them.
+- The selection, range and open tab are kept in the URL, so you can bookmark a view, e.g. `/?symbols=HSBA.L,BT-A.L&range=6m&view=sim`. Other views are `walk`, `ml` and `signals`.
 
 Stocks are shown as separate charts rather than overlaid because their prices differ by orders of magnitude. Charts are drawn with [TradingView Lightweight Charts](https://github.com/tradingview/lightweight-charts) 4.2.0, loaded from unpkg, so the browser needs internet access.
 
@@ -137,7 +139,16 @@ The page uses three JSON endpoints:
 |---|---|
 | `GET /api/stocks` | Current constituents: `symbol`, `company`, `sector`, sorted by company |
 | `GET /api/prices/<symbol>?start=YYYY-MM-DD` | Daily bars `time`, `open`, `high`, `low`, `close`, `volume` in date order; `start` is optional |
-| `POST /api/simulate` | Runs the [trading simulator](#trading-simulator); body `{"balances": {"HSBA.L": 1000}, "start": "YYYY-MM-DD", "params": {...}}` |
+| `POST /api/simulate` | Runs the dip-buyer; body `{"balances": {"HSBA.L": 1000}, "start": "YYYY-MM-DD", "params": {...}}` |
+| `POST /api/backtest` | Portfolio backtest. Body `{"strategy": "momentum"\|"rsi_pullback"\|"atr_trend"\|"dip", "symbols": ["HSBA.L"], "balance": 10000, "start": "YYYY-MM-DD", "params": {...}}`. Omit `symbols` to use every current constituent |
+| `POST /api/walkforward` | Out-of-sample walk-forward. Adds `mode` (`expanding` or `rolling`), `train`, `validation`, `test` (trading days) and an optional `param_grid` |
+| `POST /api/ml/backtest` | Purged walk-forward ML scorer. `params.horizon` is 20 or 60; the embargo defaults to that horizon |
+| `GET /api/signals?strategy=` | Latest post-close BUY / HOLD / EXIT ranks (read-only) |
+| `POST /api/signals/refresh` | Recompute signals, store them, and mark the paper book to market. `{"strategy", "apply": true}` also executes the orders |
+| `GET /api/paper` | Cash, open positions, unrealised P&L, trades, equity snapshots and the fee-aware equal-weight buy & hold |
+| `POST /api/paper/reset` | `{"capital": 10000}` clears the book |
+| `POST /api/paper/trade` | Manual fill at the latest close: `{"symbol", "side": "buy"\|"sell", "shares"}` |
+| `POST /api/paper/apply` | Recompute and execute the current strategy's signals |
 
 The page follows the system light or dark theme and stacks the stock list above the charts on narrow screens:
 
@@ -185,15 +196,38 @@ Click a stock in the results to open its trades in a popup. Each buy is paired w
 
 With small balances the fees dominate. Every round trip costs about 0.6% (0.5% stamp duty plus commission) before minimums, and a £3 minimum is 0.3% of a £1,000 trade each way. Over most stocks and periods tested so far the strategy has trailed buy & hold. Use the simulator to explore how balance, thresholds and fees change that, but treat it as a model: it trades at closing prices with no slippage, spread or dividends.
 
+### Lower-turnover books
+
+The strategy menu on the Simulator tab also runs three books built to survive that 0.5% stamp duty. They share one balance (the starting balance), not a separate pot per stock, and they report total return, CAGR, Sharpe, max drawdown, win rate, trade count, commission, stamp duty, and an equal-weight buy & hold of the same names.
+
+- **Cross-sectional momentum** rebalances about every 21 sessions into the top 10 names by the average of the 6-month return and the 12-month return skipping the last month. If an equal-weight basket of the selected names is below its 200-day average, the book goes to cash and waits until the next rebalance to buy again.
+- **Uptrend RSI / Bollinger** buys a slot only when the close is above the 200-day average and either RSI is oversold or the close is under the lower Bollinger band. It will not resize the other holdings to make room. It exits after a minimum hold once RSI recovers or price is back through the middle band, and immediately if the close loses the 200-day average.
+- **ATR trailing stop** buys a close through the prior 20-day high, again only above the 200-day average, and trails a stop 3 ATRs under the close. The stop only ratchets up.
+
+The **Walk-forward** tab repeats the test in blocks. Parameters are chosen on a validation window that ends where the test window starts; the stitched result is only those test blocks. Expanding mode grows the train window; rolling mode keeps it a fixed length. The **ML scorer** tab fits a histogram gradient booster on backward-looking features (multi-horizon returns, 20- and 60-day volatility, volume ratio and z-score, RSI, distance from the 50- and 200-day averages, and strength versus the cross-sectional median and the equal-weight basket). The label is whether the next 20 or 60 sessions beat the cross-sectional median. A training row is used only when that label ends at least one horizon before the test, so the fit cannot see the period it is scored on. The book then holds the highest probabilities and pays the same fees.
+
+### Signals and the paper portfolio
+
+The **Signals** tab ranks the stored constituents from the latest close: BUY, HOLD or EXIT, plus rank, score, outperformance probability when a model can be fit, the 200-day trend, both momentum windows, RSI, the ATR stop and a suggested weight. **Refresh signals** writes that list and a mark-to-market snapshot. **Apply to paper book** turns BUY and EXIT into fills. **Reset capital** starts the book again (default £10,000). Buys pay stamp duty and commission; sells pay commission only. Open positions show unrealised P&L net of a hypothetical sale commission, and the ATR stop when the ATR strategy is running. The equity curve is the paper book against a fee-aware equal-weight buy & hold taken at the first mark.
+
+The same refresh from the shell, after `ticker.py` has stored the session:
+
+```bash
+.venv/bin/python signals.py                         # signals + mark to market, no orders
+.venv/bin/python signals.py --strategy ml --top-k 10
+.venv/bin/python signals.py --reset 10000 --apply   # new book, then execute today's signals
+```
+
 ## Scheduling
 
 To load prices every weekday after the London Stock Exchange closes (16:30 UK time), add a crontab entry with `crontab -e`:
 
 ```cron
 30 17 * * 1-5 cd /path/to/ftse100-ticker && .venv/bin/python ticker.py >> ticker.log 2>&1
+45 17 * * 1-5 cd /path/to/ftse100-ticker && .venv/bin/python signals.py --apply >> ticker.log 2>&1
 ```
 
-The time is in the machine's timezone, so this assumes `Europe/London`. Cron only runs while the machine is on; the default five-day window fills in up to four missed trading days, and anything older needs a manual `--period 1mo` run.
+The second line recomputes post-close signals and executes them in the paper portfolio. Drop `--apply` to refresh the ranks and the equity snapshot without trading. The time is in the machine's timezone, so this assumes `Europe/London`. Cron only runs while the machine is on; the default five-day window fills in up to four missed trading days, and anything older needs a manual `--period 1mo` run.
 
 Each run logs timestamped lines. Search the log for `WARNING` (constituent fallback, symbols with no data) or `ERROR` (failed run):
 
@@ -214,6 +248,13 @@ symbol, epic, company, isin, sector, in_index
 ```text
 symbol, date, open, high, low, close, adj_close, volume
 ```
+
+The paper book uses four more collections, written by `paper.py` and `signals.py`:
+
+- `paper_portfolio` — one document (`_id` `"default"`): cash, starting capital, strategy, open positions and the buy-and-hold benchmark
+- `paper_trades` — one fill, with commission and stamp duty
+- `paper_snapshots` — one mark-to-market per session (replaced if that date is refreshed)
+- `paper_signals` — the latest signal document (`_id` `"latest"`) and one history document per refresh
 
 The full schemas, as MongoDB `$jsonSchema` validators plus index definitions, are in [`schema/`](schema). The live collections don't enforce them. To turn on validation for a collection, apply its validator in `mongosh`:
 
@@ -238,14 +279,21 @@ The tests run offline and need no MongoDB or internet access:
 .venv/bin/python -m pytest tests -k price_docs  # tests matching a name
 ```
 
-They cover symbol conversion, date normalisation (which the duplicate protection depends on), skipping days without prices, the constituent fallback, the web API, and the simulator's fees, buy/sell rules and benchmark.
+They cover symbol conversion, date normalisation (which the duplicate protection depends on), skipping days without prices, the constituent fallback, the web API, the simulator's fees, the lower-turnover books, walk-forward window boundaries (the validation slice ends before the test), purged ML labels, and paper-portfolio fills. Nothing in the suite opens a network connection or a real database.
 
 ## Project structure
 
 ```text
 ticker.py            # loader and --quote command
 webapp.py            # Flask web UI and JSON API
-simulator.py         # trading strategy backtest and UK fee model
+simulator.py         # dip-buyer backtest and the UK fee model shared by every book
+indicators.py        # backward-looking SMA, RSI, Bollinger, ATR, returns, volatility
+metrics.py           # return, CAGR, Sharpe, drawdown, win rate, fees
+strategies.py        # momentum, RSI/Bollinger and ATR books, plus signal rows
+walkforward.py       # expanding and rolling out-of-sample splits
+ml_scorer.py         # purged walk-forward gradient-boosting scorer
+paper.py             # paper portfolio, signals and mark-to-market
+signals.py           # post-close CLI (`python signals.py`)
 static/index.html    # candlestick chart page
 docs/screenshots/    # README images
 tests/               # offline unit tests

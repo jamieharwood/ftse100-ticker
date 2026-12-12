@@ -1,0 +1,39 @@
+{
+  "collection": "paper_portfolio",
+  "description": "One document for the paper-trading account. Written by paper.py. Cash and costs are pounds; position prices are pence.",
+  "validator": {
+    "$jsonSchema": {
+      "bsonType": "object",
+      "required": ["cash", "starting_capital", "strategy", "plan", "stamp_duty", "positions"],
+      "properties": {
+        "_id": { "bsonType": "string", "description": "Always \"default\"" },
+        "cash": { "bsonType": "double" },
+        "starting_capital": { "bsonType": "double" },
+        "strategy": { "bsonType": "string" },
+        "plan": { "enum": ["fixed", "tiered"] },
+        "stamp_duty": { "bsonType": "bool" },
+        "positions": {
+          "bsonType": "array",
+          "items": {
+            "bsonType": "object",
+            "required": ["symbol", "shares", "avg_price", "cost"],
+            "properties": {
+              "symbol": { "bsonType": "string" },
+              "shares": { "bsonType": "int", "minimum": 1 },
+              "avg_price": { "bsonType": "double", "description": "Average fill in pence" },
+              "cost": { "bsonType": "double", "description": "Pounds, including commission and stamp duty" },
+              "stop": { "bsonType": ["double", "null"], "description": "ATR ratchet in pence" },
+              "entry": { "bsonType": ["string", "null"] }
+            }
+          }
+        },
+        "benchmark": { "bsonType": ["object", "null"] },
+        "last_rebalance": { "bsonType": ["string", "null"] },
+        "updated": { "bsonType": ["string", "null"] }
+      }
+    }
+  },
+  "indexes": [
+    { "key": { "_id": 1 }, "name": "_id_" }
+  ]
+}

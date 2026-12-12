@@ -1,0 +1,20 @@
+{
+  "collection": "paper_snapshots",
+  "description": "One mark-to-market per session. Replaced when that date is refreshed. Equity and benchmark are pounds, net of a hypothetical liquidation commission.",
+  "validator": {
+    "$jsonSchema": {
+      "bsonType": "object",
+      "required": ["date", "equity", "cash", "positions_value"],
+      "properties": {
+        "date": { "bsonType": "string" },
+        "equity": { "bsonType": "double" },
+        "cash": { "bsonType": "double" },
+        "positions_value": { "bsonType": "double" },
+        "benchmark": { "bsonType": ["double", "null"] }
+      }
+    }
+  },
+  "indexes": [
+    { "key": { "date": 1 }, "name": "date_1", "unique": true }
+  ]
+}

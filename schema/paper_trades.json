@@ -1,0 +1,26 @@
+{
+  "collection": "paper_trades",
+  "description": "One fill in the paper portfolio. Prices are pence; money fields are pounds. Stamp duty is zero on sells.",
+  "validator": {
+    "$jsonSchema": {
+      "bsonType": "object",
+      "required": ["time", "symbol", "side", "shares", "price", "value", "commission", "stamp_duty", "cash"],
+      "properties": {
+        "time": { "bsonType": "string", "description": "Session date YYYY-MM-DD" },
+        "symbol": { "bsonType": "string" },
+        "side": { "enum": ["buy", "sell"] },
+        "reason": { "bsonType": "string" },
+        "shares": { "bsonType": "int", "minimum": 1 },
+        "price": { "bsonType": "double" },
+        "value": { "bsonType": "double" },
+        "commission": { "bsonType": "double" },
+        "stamp_duty": { "bsonType": "double" },
+        "pnl": { "bsonType": ["double", "null"] },
+        "cash": { "bsonType": "double" }
+      }
+    }
+  },
+  "indexes": [
+    { "key": { "time": 1 }, "name": "time_1" }
+  ]
+}

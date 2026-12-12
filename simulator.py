@@ -65,6 +65,15 @@ def simulate(bars, balance, params=None, warmup=()):
     position = None  # {"shares", "price", "cost"} where cost includes buy fees
     trades = []
     fees = {"commission": 0.0, "stamp_duty": 0.0}
+    equity = []
+
+    def mark_bar():
+        # Same net-of-sell-commission valuation as the final open position
+        mtm = cash
+        if position:
+            proceeds, _ = sale_proceeds(position["shares"], price, plan)
+            mtm += proceeds
+        equity.append({"time": bar["time"], "equity": round(mtm, 2)})
 
     for bar in bars:
         price = bar["close"] / 100
@@ -84,16 +93,20 @@ def simulate(bars, balance, params=None, warmup=()):
                     "cash": round(cash, 2),
                 })
                 position = None
+            mark_bar()
             continue
 
         if len(window) < p["sma_days"]:
+            mark_bar()
             continue
         average = sum(window) / len(window)
         if price > average * (1 - p["dip_pct"] / 100):
+            mark_bar()
             continue
         budget = min(cash, p["trade_size"]) if p["trade_size"] else cash
         shares = affordable_shares(budget, price, plan, stamp_duty)
         if not shares:
+            mark_bar()
             continue
         value, fee, duty = buy_costs(shares, price, plan, stamp_duty)
         cost = value + fee + duty
@@ -105,6 +118,7 @@ def simulate(bars, balance, params=None, warmup=()):
             "time": bar["time"], "side": "buy", "reason": "dip", "shares": shares, "price": bar["close"],
             "value": round(value, 2), "commission": fee, "stamp_duty": duty, "pnl": None, "cash": round(cash, 2),
         })
+        mark_bar()
 
     final_value = cash
     open_position = None
@@ -130,6 +144,7 @@ def simulate(bars, balance, params=None, warmup=()):
         "stamp_duty": round(fees["stamp_duty"], 2),
         "open_position": open_position,
         "buy_and_hold": buy_and_hold(bars, balance, plan, stamp_duty),
+        "equity": equity,
     }
 
 
