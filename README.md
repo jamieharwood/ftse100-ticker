@@ -116,7 +116,7 @@ Run `.venv/bin/python ticker.py --help` for all options.
 
 ## Web UI
 
-`webapp.py` serves a page of daily candlestick charts and the [trading simulator](#trading-simulator), using the data in MongoDB. It only reads from the database, so run `ticker.py` first to load prices:
+`webapp.py` serves a page of daily candlestick charts and the [trading simulator](#trading-simulator), using the data in MongoDB. Run `ticker.py` first to load prices:
 
 ```bash
 .venv/bin/python webapp.py                  # http://127.0.0.1:5000
@@ -127,13 +127,14 @@ Run `.venv/bin/python ticker.py --help` for all options.
 - Choose a date range: 1M, 3M, 6M, 1Y, 5Y or Max.
 - Each chart shows candles, volume, the latest close and its change from the previous day. Hover to see a day's open, high, low, close and volume.
 - Scrolling or zooming one chart moves all the others to the same dates.
+- **Refresh full history** in the header does the same as `ticker.py --period max`: it downloads every stock's prices as far back as Yahoo has them and updates MongoDB. This can take a few minutes. It keeps running if you close the page, and the charts reload when it finishes. Simulator, walk-forward and ML results are cleared because the prices may have changed.
 - A **back to top** button appears in the bottom-right corner of the Stock graphs tab once you scroll down.
 - The main area has five tabs: **Stock graphs**, **Simulator**, **Walk-forward**, **ML scorer** and **Signals**. The left arrow and right arrow keys also switch between them.
 - The selection, range and open tab are kept in the URL, so you can bookmark a view, e.g. `/?symbols=HSBA.L,BT-A.L&range=6m&view=sim`. Other views are `walk`, `ml` and `signals`.
 
 Stocks are shown as separate charts rather than overlaid because their prices differ by orders of magnitude. Charts are drawn with [TradingView Lightweight Charts](https://github.com/tradingview/lightweight-charts) 4.2.0, loaded from unpkg, so the browser needs internet access.
 
-The page uses three JSON endpoints:
+The page uses these JSON endpoints:
 
 | Endpoint | Returns |
 |---|---|
@@ -149,6 +150,8 @@ The page uses three JSON endpoints:
 | `POST /api/paper/reset` | `{"capital": 10000}` clears the book |
 | `POST /api/paper/trade` | Manual fill at the latest close: `{"symbol", "side": "buy"\|"sell", "shares"}` |
 | `POST /api/paper/apply` | Recompute and execute the current strategy's signals |
+| `POST /api/refresh-history` | Starts a full-history download in the background, or joins the one already running; returns `202` and `{"status": "running"}` |
+| `GET /api/refresh-history` | Status of the latest refresh since the server started: `idle`, `running`, `done` (with `symbols`, `rows`, `inserted`, `updated`, `missing`) or `failed` (with `error`) |
 
 The page follows the system light or dark theme and stacks the stock list above the charts on narrow screens:
 
@@ -159,6 +162,19 @@ The page follows the system light or dark theme and stacks the stock list above 
 </p>
 
 This uses Flask's built-in server, which is fine for personal use on a home network. Don't expose it to the internet.
+
+## Docker
+
+`Dockerfile` packages the web UI, the research books and `signals.py` on `python:3.12-slim`. `compose.yaml` builds the image; `compose.ugreen.yaml` pulls the published image and serves it on port 8082. Both name the image `${DOCKERHUB_USERNAME}/ftse100-ticker`, so set that variable before you build or pull.
+
+```bash
+docker compose build
+docker compose up
+docker compose run --rm web python ticker.py --period max   # full history load
+docker compose run --rm web python signals.py               # post-close signals, no orders
+```
+
+The image installs `requirements.txt` and copies the runtime modules plus `static/`. Schema files stay in the repo; the app does not read them.
 
 ## Trading simulator
 
@@ -295,6 +311,10 @@ ml_scorer.py         # purged walk-forward gradient-boosting scorer
 paper.py             # paper portfolio, signals and mark-to-market
 signals.py           # post-close CLI (`python signals.py`)
 static/index.html    # candlestick chart page
+Dockerfile           # web UI image on python:3.12-slim
+compose.yaml         # build and run the image
+compose.ugreen.yaml  # pull the published image on the NAS
+.dockerignore        # allowlist of files copied into the image
 docs/screenshots/    # README images
 tests/               # offline unit tests
 requirements.txt     # pinned dependencies

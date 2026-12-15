@@ -1,0 +1,13 @@
+*
+!requirements.txt
+!ticker.py
+!webapp.py
+!simulator.py
+!strategies.py
+!walkforward.py
+!ml_scorer.py
+!paper.py
+!signals.py
+!indicators.py
+!metrics.py
+!static/
